@@ -1,0 +1,30 @@
+# Shopify App configuration (for the Partner Dashboard / Shopify CLI).
+# Create your app at https://partners.shopify.com, then use this config.
+
+client_id = "YOUR_SHOPIFY_API_KEY"
+name = "U.CASH Pay"
+application_url = "https://YOUR_APP_SERVER_URL"
+embedded = true
+
+[build]
+include_config_on_deploy = true
+
+[auth]
+redirect_urls = [
+  "https://YOUR_APP_SERVER_URL/auth/callback"
+]
+
+[scopes]
+scopes = "write_payment_sessions,write_orders,read_orders"
+
+[webhooks]
+# Shopify sends payment session requests here.
+[[webhooks.subscriptions]]
+topics = ["payment_sessions/request"]
+uri = "https://YOUR_APP_SERVER_URL/webhooks/shopify"
+
+[app_extensions]
+# The payment extension is configured in the Shopify Partner Dashboard UI.
+# This TOML enables it via Shopify CLI.
+[[app_extensions.types]]
+type = "payments_extension"

@@ -1,0 +1,22 @@
+{
+  "name": "shopify-ucashpay",
+  "version": "1.0.0",
+  "description": "U.CASH Pay Shopify App — crypto + card payments via pay.u.cash. Non-custodial.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.0",
+    "crypto": "^1.0.1"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/UdotCASH/shopify-ucashpay"
+  }
+}

@@ -1,10 +1,16 @@
-# Shopify App configuration (for the Partner Dashboard / Shopify CLI).
-# Create your app at https://partners.shopify.com, then use this config.
+# U.CASH Pay for Shopify app config (non-embedded custom app).
+#
+# Create your app at https://partners.shopify.com (or in Shopify admin for a
+# custom app), then fill in client_id and replace YOUR_APP_SERVER_URL below.
+#
+# This is an order pay-link app, NOT a native Payment App. It needs only
+# read_orders. It works on any Shopify plan and needs no Payments Partner
+# approval. See README.md and docs/PAYMENT-APP-FUTURE.md for the why.
 
 client_id = "YOUR_SHOPIFY_API_KEY"
 name = "U.CASH Pay"
 application_url = "https://YOUR_APP_SERVER_URL"
-embedded = true
+embedded = false
 
 [build]
 include_config_on_deploy = true
@@ -15,16 +21,18 @@ redirect_urls = [
 ]
 
 [scopes]
-scopes = "write_payment_sessions,write_orders,read_orders"
+scopes = "read_orders"
 
 [webhooks]
-# Shopify sends payment session requests here.
+api_version = "2024-10"
+
+# Purge the installation when a store uninstalls the app.
 [[webhooks.subscriptions]]
-topics = ["payment_sessions/request"]
+topics = ["app/uninstalled"]
 uri = "https://YOUR_APP_SERVER_URL/webhooks/shopify"
 
-[app_extensions]
-# The payment extension is configured in the Shopify Partner Dashboard UI.
-# This TOML enables it via Shopify CLI.
-[[app_extensions.types]]
-type = "payments_extension"
+# Mandatory GDPR compliance topics. This app stores no customer PII (only order
+# refs and amounts), but it must acknowledge these.
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://YOUR_APP_SERVER_URL/webhooks/shopify"

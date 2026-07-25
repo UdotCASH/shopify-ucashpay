@@ -1,208 +1,339 @@
 /**
- * U.CASH Pay Shopify App Server.
+ * U.CASH Pay for Shopify: order pay-link app server.
  *
- * This is the hosted app server that bridges Shopify's Payment Apps API with pay.u.cash.
- * It handles:
- *   1. Payment session requests (Shopify checkout -> create pay.u.cash checkout -> redirect)
- *   2. pay.u.cash settlement webhooks (verify -> resolve the Shopify payment session)
- *   3. App installation (OAuth) + admin embed
+ * This is a NON-EMBEDDED Shopify custom app. It does one job: let a merchant
+ * pick a Shopify order and mint a pay.u.cash checkout tagged shopify_{order.id}.
+ * When the buyer pays and pay.u.cash settles, pay.u.cash's built-in Shopify
+ * capture (functions.php) records the payment against that Shopify order via the
+ * Admin REST API. So this app never touches funds, never sees the settlement
+ * webhook, and never does capture. It only generates the tagged pay-link.
  *
- * Deploy: any Node.js 18+ host with a public HTTPS URL (Heroku, Railway, Fly.io, a VPS, etc.).
- * Configure via environment variables (see the README).
+ * Why not a native Payment App? Shopify does not expose the order id to payment
+ * apps and native payment apps require Shopify Payments Partner approval (plus a
+ * revenue-share agreement), so they cannot reuse this capture and are not
+ * installable by merchants without that approval. The order pay-link model works
+ * on any Shopify plan, today. See docs/PAYMENT-APP-FUTURE.md for the native path.
+ *
+ * Deploy: any Node.js 18+ host with a public HTTPS URL. Configure via env vars.
  */
 
 const express = require('express');
 const crypto = require('crypto');
 const PayUCashIntegration = require('./payucash');
+const shopify = require('./shopify');
+const store = require('./store');
 
 const app = express();
-app.use(express.raw({ type: 'application/json' })); // raw body for HMAC verification
 
-// --- Config (environment variables) ---
-const PORT = process.env.PORT || 3000;
+// --- Config ---
+const PORT = parseInt(process.env.PORT || '3000', 10);
 const SHOPIFY_API_KEY = process.env.SHOPIFY_API_KEY || '';
 const SHOPIFY_API_SECRET = process.env.SHOPIFY_API_SECRET || '';
 const PAY_UCASH_URL = process.env.PAY_UCASH_URL || 'https://pay.u.cash';
-const APP_URL = process.env.APP_URL || `http://localhost:${PORT}`;
+const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
+const COOKIE_SECRET = process.env.COOKIE_SECRET || SHOPIFY_API_SECRET;
+const COOKIE_NAME = 'ucashpay_shop';
+const SESSION_TTL = 1000 * 60 * 60 * 24 * 7; // 7 days
 
-// --- In-memory store (replace with a DB for production) ---
-// Maps: paymentSessionId -> { shop, checkoutUrl, transactionId, status }
-const sessions = new Map();
-// Maps: shop -> { accessToken, cloudToken, webhookSecret }
-const shopInstallations = new Map();
-
-// --- Health check ---
-app.get('/health', (req, res) => res.json({ ok: true }));
-
-// --- Shopify OAuth: install on a store ---
-app.get('/auth', (req, res) => {
-  const { shop } = req.query;
-  if (!shop) return res.status(400).send('Missing shop parameter');
-  const redirectUri = encodeURIComponent(`${APP_URL}/auth/callback`);
-  const scopes = encodeURIComponent('write_payment_sessions,write_orders,read_orders');
-  const authUrl = `https://${shop}/admin/oauth/authorize?client_id=${SHOPIFY_API_KEY}&scope=${scopes}&redirect_uri=${redirectUri}`;
-  res.redirect(authUrl);
-});
-
-app.get('/auth/callback', async (req, res) => {
-  const { shop, code } = req.query;
-  if (!shop || !code) return res.status(400).send('Missing shop or code');
-
-  // Exchange the code for an access token.
-  try {
-    const tokenRes = await fetch(`https://${shop}/admin/oauth/access_token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: SHOPIFY_API_KEY, client_secret: SHOPIFY_API_SECRET, code }),
-    });
-    const tokenData = await tokenRes.json();
-    shopInstallations.set(shop, { accessToken: tokenData.access_token, cloudToken: '', webhookSecret: '' });
-    res.send('App installed. Configure your U.CASH Pay Cloud token in the app settings.');
-  } catch (e) {
-    res.status(500).send('OAuth failed: ' + e.message);
-  }
-});
-
-// --- Shopify webhook verification middleware ---
-function verifyShopifyWebhook(req, res, next) {
-  const hmac = req.get('X-Shopify-Hmac-Sha256');
-  if (!hmac || !SHOPIFY_API_SECRET) return res.status(401).send('Unauthorized');
-  const body = req.body.toString('utf8');
-  const digest = crypto.createHmac('sha256', SHOPIFY_API_SECRET).update(body).digest('base64');
-  if (digest !== hmac) return res.status(401).send('Invalid webhook signature');
-  req.webhookBody = JSON.parse(body);
-  req.webhookTopic = req.get('X-Shopify-Topic');
-  next();
+if (!SHOPIFY_API_KEY || !SHOPIFY_API_SECRET) {
+  console.warn('WARNING: SHOPIFY_API_KEY and SHOPIFY_API_SECRET must be set.');
 }
 
-// --- Shopify payment session request ---
-// Shopify sends this when a buyer selects U.CASH Pay at checkout.
-// Topic: "payment_sessions/request"
-app.post('/webhooks/shopify', verifyShopifyWebhook, async (req, res) => {
-  const event = req.webhookBody;
-  const topic = req.webhookTopic;
+// --- Body parsers (per-route to keep raw bytes for HMAC where needed) ---
+app.use('/webhooks', express.raw({ type: '*/*' })); // raw bytes for HMAC
+app.use('/api', express.json());
 
-  if (topic === 'payment_sessions/request') {
-    const shop = req.get('X-Shopify-Shop-Domain');
-    const installation = shopInstallations.get(shop);
-    if (!installation || !installation.cloudToken) {
-      return res.json({ redirect_url: null, error: 'U.CASH Pay not configured' });
-    }
+// --- In-memory OAuth state nonces (shop -> { state, exp }). Fine for one instance. ---
+const states = new Map();
+const STATE_TTL = 1000 * 60 * 10; // 10 minutes
+function newState(shop) {
+  const state = crypto.randomBytes(16).toString('hex');
+  states.set(shop, { state, exp: Date.now() + STATE_TTL });
+  return state;
+}
+function consumeState(shop, state) {
+  const entry = states.get(shop);
+  if (!entry || entry.state !== state || entry.exp < Date.now()) return false;
+  states.delete(shop);
+  return true;
+}
 
-    const sessionId = event.payment_session.id;
-    const orderId = event.payment_session.order?.id || sessionId;
-    const amount = event.payment_session.amount;
-    const currency = event.payment_session.currency;
+// --- Signed-cookie session ---
+function signSession(shop) {
+  const payload = Buffer.from(JSON.stringify({ shop, exp: Date.now() + SESSION_TTL })).toString('base64url');
+  const sig = crypto.createHmac('sha256', COOKIE_SECRET).update(payload).digest('hex');
+  return `${payload}.${sig}`;
+}
+function readSession(cookieValue) {
+  if (!cookieValue) return null;
+  const dot = cookieValue.lastIndexOf('.');
+  if (dot < 0) return null;
+  const payload = cookieValue.slice(0, dot);
+  const sig = cookieValue.slice(dot + 1);
+  const expected = crypto.createHmac('sha256', COOKIE_SECRET).update(payload).digest('hex');
+  if (sig.length !== expected.length) return null;
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  } catch (e) {
+    return null;
+  }
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!data.exp || data.exp < Date.now()) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+function parseCookies(header) {
+  const out = {};
+  (header || '').split(';').forEach(pair => {
+    const i = pair.indexOf('=');
+    if (i > 0) out[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+  });
+  return out;
+}
+// Resolve the authenticated shop + installation for a request, or null.
+function authed(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const sess = readSession(cookies[COOKIE_NAME]);
+  if (!sess || !sess.shop) return null;
+  const inst = store.getShop(sess.shop);
+  if (!inst || !inst.accessToken) return null;
+  return { shop: sess.shop, inst };
+}
 
-    // Create the pay.u.cash checkout (external_reference = shopify_{orderId} for the existing capture code).
-    const sdk = new PayUCashIntegration(installation.cloudToken, PAY_UCASH_URL);
-    const result = await sdk.createCheckout(
-      String(amount),
-      currency,
-      `shopify_${orderId}`,
-      `Shopify Order #${orderId}`,
-      `${APP_URL}/return?session=${sessionId}`
-    );
+// --- Health ---
+app.get('/health', (req, res) => res.json({ ok: true }));
 
-    if (!result.ok) {
-      return res.json({ redirect_url: null, error: result.error });
-    }
+// --- OAuth start ---
+app.get('/auth', (req, res) => {
+  const shop = String(req.query.shop || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+  if (!shop || shop.indexOf('.') < 0) return res.status(400).send('Missing or invalid shop parameter.');
+  if (!SHOPIFY_API_KEY) return res.status(500).send('SHOPIFY_API_KEY not configured on the server.');
+  const state = newState(shop);
+  res.redirect(shopify.authorizeUrl(shop, SHOPIFY_API_KEY, APP_URL, state));
+});
 
-    // Store the session for later resolution.
-    sessions.set(sessionId, { shop, checkoutUrl: result.paymentUrl, transactionId: result.transactionId, status: 'pending' });
+// --- OAuth callback ---
+app.get('/auth/callback', async (req, res) => {
+  const rawQuery = (req.url.split('?')[1] || '');
+  if (!shopify.verifyHmac(rawQuery, SHOPIFY_API_SECRET)) {
+    return res.status(401).send('Invalid HMAC signature.');
+  }
+  const q = req.query;
+  const shop = String(q.shop || '').trim().toLowerCase();
+  const code = String(q.code || '');
+  const state = String(q.state || '');
+  if (!shop || !code) return res.status(400).send('Missing shop or code.');
+  if (!consumeState(shop, state)) return res.status(400).send('Invalid or expired state. Please retry install.');
 
-    // Respond with the redirect URL — Shopify redirects the buyer to pay.u.cash.
-    res.json({ redirect_url: result.paymentUrl });
-  } else {
-    res.status(200).send('OK');
+  try {
+    const { accessToken, scope } = await shopify.exchangeCodeForToken(shop, code, SHOPIFY_API_KEY, SHOPIFY_API_SECRET);
+    store.upsertShop(shop, { accessToken, scope });
+    res.setHeader('Set-Cookie', `${COOKIE_NAME}=${signSession(shop)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL / 1000}`);
+    return res.redirect(APP_URL + '/');
+  } catch (e) {
+    console.error('OAuth token exchange failed:', e.message);
+    return res.status(500).send('OAuth token exchange failed: ' + e.message);
   }
 });
 
-// --- pay.u.cash settlement webhook ---
-// pay.u.cash POSTs the HMAC-signed webhook here when the payment settles.
-app.post('/webhooks/pay-ucash', async (req, res) => {
+// --- Orders (for the order list in the UI) ---
+app.get('/api/orders', async (req, res) => {
+  const a = authed(req);
+  if (!a) return res.status(401).json({ error: 'not authenticated' });
+  try {
+    const orders = await shopify.listOrders(a.shop, a.inst.accessToken);
+    res.json({ orders });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
+// --- Save the merchant's pay.u.cash Cloud token ---
+app.post('/api/settings', (req, res) => {
+  const a = authed(req);
+  if (!a) return res.status(401).json({ error: 'not authenticated' });
+  const cloudToken = String((req.body && req.body.cloudToken) || '').trim();
+  store.upsertShop(a.shop, { cloudToken });
+  res.json({ ok: true, configured: Boolean(cloudToken) });
+});
+
+// --- Mint a pay.u.cash checkout tagged shopify_{order.id} ---
+app.post('/api/pay-link', async (req, res) => {
+  const a = authed(req);
+  if (!a) return res.status(401).json({ error: 'not authenticated' });
+  if (!a.inst.cloudToken) return res.status(400).json({ error: 'Add your pay.u.cash Cloud token in Settings first.' });
+
+  const orderId = String((req.body && req.body.order_id) || '').trim();
+  if (!orderId || !/^\d+$/.test(orderId)) return res.status(400).json({ error: 'Invalid order id.' });
+
+  let order;
+  try {
+    order = await shopify.getOrder(a.shop, a.inst.accessToken, orderId);
+  } catch (e) {
+    return res.status(502).json({ error: 'Could not load the order from Shopify: ' + e.message });
+  }
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  const sdk = new PayUCashIntegration(a.inst.cloudToken, PAY_UCASH_URL);
+  const result = await sdk.createCheckout(
+    String(order.total_price),
+    order.currency,
+    'shopify_' + order.id,
+    'Shopify ' + (order.name || ('#' + order.order_number)),
+    APP_URL + '/'
+  );
+  if (!result.ok) return res.status(502).json({ error: result.error });
+
+  res.json({
+    ok: true,
+    payment_url: result.payment_url,
+    order: { id: order.id, name: order.name, total_price: order.total_price, currency: order.currency },
+  });
+});
+
+// --- Shopify webhooks (app/uninstalled + GDPR compliance topics) ---
+app.post('/webhooks/shopify', (req, res) => {
+  const hmac = req.get('X-Shopify-Hmac-Sha256') || '';
   const raw = req.body.toString('utf8');
-  const sig = req.get('X-Webhook-Signature') || '';
-
-  // Find the installation with a matching webhook secret (try all configured shops).
-  for (const [shop, installation] of shopInstallations) {
-    if (!installation.webhookSecret) continue;
-    const sdk = new PayUCashIntegration(installation.cloudToken, PAY_UCASH_URL);
-    const r = sdk.verifyWebhook(raw, sig, installation.webhookSecret);
-    if (r.verified) {
-      const transaction = r.transaction;
-      const externalRef = transaction.external_reference || '';
-      const orderId = externalRef.startsWith('shopify_') ? externalRef.replace('shopify_', '') : '';
-
-      // The EXISTING capture code in pay.u.cash (functions.php:1061) already captures
-      // the payment against the Shopify order via the REST Admin API when external_reference
-      // starts with "shopify_". So the financial capture is handled server-side by pay.u.cash.
-      //
-      // This app server ADDITIONALLY resolves the Shopify payment session (tells the checkout
-      // the payment is complete) for a smooth buyer UX:
-      // TODO: call Shopify GraphQL paymentSessionResolve mutation when the session ID is known.
-
-      // Update the session status.
-      for (const [sessionId, session] of sessions) {
-        if (session.transactionId === Number(transaction.id)) {
-          session.status = 'paid';
-          break;
-        }
-      }
-
-      return res.status(200).send('OK');
-    }
+  if (!shopify.verifyWebhook(raw, hmac, SHOPIFY_API_SECRET)) {
+    return res.status(401).send('Invalid webhook signature.');
   }
-  res.status(401).send('No matching webhook secret');
+  const topic = req.get('X-Shopify-Topic') || '';
+  const shop = req.get('X-Shopify-Shop-Domain') || '';
+  let event = {};
+  try { event = JSON.parse(raw); } catch (e) { event = {}; }
+
+  if (topic === 'app/uninstalled') {
+    if (shop) store.deleteShop(shop.toLowerCase());
+    console.log('App uninstalled, purged shop:', shop || event.domain);
+  } else if (topic === 'customers/redact' || topic === 'customers/data_request' || topic === 'shop/redact') {
+    // This app stores no customer PII (only order refs + amounts), so acknowledge.
+    console.log('Compliance webhook acknowledged:', topic);
+  } else {
+    console.log('Shopify webhook:', topic);
+  }
+  res.status(200).send('OK');
 });
 
-// --- Buyer return URL (after paying at pay.u.cash) ---
-app.get('/return', (req, res) => {
-  const sessionId = req.query.session;
-  if (sessionId && sessions.has(sessionId)) {
-    sessions.get(sessionId).status = 'returned';
+// --- App UI ---
+app.get('/', async (req, res) => {
+  const a = authed(req);
+  if (!a) {
+    return res.setHeader('Content-Type', 'text/html').send(installPage());
   }
-  // The buyer will see the Shopify "thank you" page once the payment session is resolved.
-  res.send('<html><body><p>Payment submitted. Redirecting back to the store...</p><script>setTimeout(()=>window.close(),3000);</script></body></html>');
-});
-
-// --- App settings (admin embed) ---
-app.get('/', (req, res) => {
-  res.setHeader('Content-Type', 'text/html');
-  res.send(`<!DOCTYPE html><html><head><title>U.CASH Pay for Shopify</title>
-  <style>body{font:16px/1.6 system-ui;max-width:600px;margin:40px auto;padding:0 20px;color:#333}h1{color:#a37a29}code{background:#f5f5f5;padding:2px 6px}input{font:inherit;padding:6px;width:300px}button{padding:8px 16px;background:#a37a29;color:#fff;border:0;cursor:pointer}</style>
-  </head><body><h1>U.CASH Pay for Shopify</h1>
-  <p>Configure your U.CASH Pay store credentials:</p>
-  <p><label>Cloud Token:<br><input id="cloudToken" placeholder="Your store Cloud token"></label></p>
-  <p><label>Webhook Secret:<br><input id="webhookSecret" type="password" placeholder="Your store Webhook secret"></label></p>
-  <p><label>pay.u.cash URL:<br><input id="ucashUrl" value="${PAY_UCASH_URL}"></label></p>
-  <p><button onclick="save()">Save</button> <span id="result"></span></p>
-  <p><strong>Webhook URL (set this in pay.u.cash):</strong><br><code>${APP_URL}/webhooks/pay-ucash</code></p>
-  <script>
-  async function save() {
-    const r = await fetch('/api/settings', {method:'POST',headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({cloudToken:cloudToken.value, webhookSecret:webhookSecret.value, ucashUrl:ucashUrl.value})});
-    const d = await r.json();
-    result.textContent = d.ok ? 'Saved!' : ('Error: ' + d.error);
-  }
-  </script>
-  </body></html>`);
-});
-
-// --- Settings API (saves the cloud token + webhook secret for the shop) ---
-app.post('/api/settings', express.json(), (req, res) => {
-  const shop = req.get('X-Shopify-Shop-Domain') || req.body.shop || 'default';
-  const installation = shopInstallations.get(shop) || { accessToken: '', cloudToken: '', webhookSecret: '' };
-  installation.cloudToken = req.body.cloudToken || '';
-  installation.webhookSecret = req.body.webhookSecret || '';
-  shopInstallations.set(shop, installation);
-  res.json({ ok: true });
+  res.setHeader('Content-Type', 'text/html').send(appPage(a.shop, a.inst));
 });
 
 app.listen(PORT, () => {
-  console.log(`U.CASH Pay Shopify App running on port ${PORT}`);
+  console.log(`U.CASH Pay for Shopify running on port ${PORT}`);
   console.log(`  App URL: ${APP_URL}`);
-  console.log(`  OAuth start: ${APP_URL}/auth?shop=your-store.myshopify.com`);
-  console.log(`  pay.u.cash webhook: ${APP_URL}/webhooks/pay-ucash`);
-  console.log(`  Shopify webhook: ${APP_URL}/webhooks/shopify`);
+  console.log(`  Install: ${APP_URL}/auth?shop=your-store.myshopify.com`);
+  console.log(`  Webhook: ${APP_URL}/webhooks/shopify  (set in Shopify admin / Partner dashboard)`);
 });
+
+// ---------- HTML pages ----------
+
+function head(title) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${title}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; max-width: 880px; margin: 0 auto; padding: 28px 20px 60px; color: #1a1a1a; }
+    h1 { color: #a37a29; margin: 0 0 4px; font-size: 26px; }
+    h2 { color: #a37a29; margin: 28px 0 8px; font-size: 18px; }
+    .muted { color: #666; }
+    a { color: #a37a29; }
+    code { background: #f4f1ea; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
+    input, button { font: inherit; }
+    input[type=text], input[type=password] { padding: 8px 10px; width: 100%; border: 1px solid #ccc; border-radius: 6px; }
+    button { padding: 8px 16px; background: #a37a29; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+    button.secondary { background: #efe7d6; color: #6a4f12; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #eee; font-size: 14px; }
+    th { color: #888; font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: #eee; }
+    .link-out { margin-top: 10px; padding: 12px; background: #f4f9f4; border: 1px solid #cfe3cf; border-radius: 8px; word-break: break-all; }
+    .err { color: #b00020; }
+    .ok { color: #2a7d2a; }
+    .note { background: #fff8e6; border: 1px solid #ecd9a8; border-radius: 8px; padding: 12px 14px; margin: 14px 0; font-size: 13px; }
+  </style></head><body>`;
+}
+
+function installPage() {
+  return head('U.CASH Pay for Shopify') + `
+  <h1>U.CASH Pay for Shopify</h1>
+  <p class="muted">Order pay-link app. Accept crypto + cards, settled direct to your wallet. Non-custodial.</p>
+  <h2>Install on your store</h2>
+  <p>Enter your Shopify store domain to start OAuth:</p>
+  <form method="get" action="/auth" class="row">
+    <input type="text" name="shop" placeholder="your-store.myshopify.com" style="max-width:340px" required>
+    <button type="submit">Install</button>
+  </form>
+  <div class="note">After install, add your pay.u.cash Cloud token in Settings, and in pay.u.cash admin set your Shopify store URL + access token so payments auto-capture against your orders.</div>
+  </body></html>`;
+}
+
+function appPage(shop, inst) {
+  const configured = inst.cloudToken ? '<span class="pill ok">Cloud token set</span>' : '<span class="pill err">Cloud token missing</span>';
+  return head('U.CASH Pay for Shopify') + `
+  <h1>U.CASH Pay for Shopify</h1>
+  <p class="muted">Store: <code>${shop}</code> &nbsp; ${configured}</p>
+
+  <h2>Settings</h2>
+  <p>Paste your pay.u.cash store Cloud token. The Webhook secret is not needed here (pay.u.cash handles capture server-side).</p>
+  <div class="row">
+    <input type="password" id="cloudToken" placeholder="pay.u.cash Cloud token" style="max-width:460px" value="">
+    <button onclick="saveSettings()">Save Cloud token</button>
+    <span id="settingsResult"></span>
+  </div>
+  <div class="note">Then in pay.u.cash admin open <strong>E-Commerce Integrations &rarr; Shopify</strong> and set your <strong>Store URL</strong> and a Shopify <strong>access token</strong> (Admin API, <code>write_orders</code> scope). When a buyer pays a link you create here, pay.u.cash records the capture against the matching Shopify order.</div>
+
+  <h2>Orders</h2>
+  <p class="muted">Click <em>Create pay link</em> to mint a pay.u.cash checkout tagged to that order. Send the link to your buyer.</p>
+  <button class="secondary" onclick="loadOrders()">Reload orders</button>
+  <div id="ordersStatus" class="muted" style="margin-top:8px"></div>
+  <table id="orders"><thead><tr><th>Order</th><th>Date</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+  <div id="linkOut"></div>
+
+  <script>
+  async function saveSettings() {
+    const r = await fetch('/api/settings', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ cloudToken: document.getElementById('cloudToken').value.trim() }) });
+    const d = await r.json();
+    document.getElementById('settingsResult').innerHTML = d.ok ? '<span class="ok">Saved</span>' : '<span class="err">' + (d.error||'failed') + '</span>';
+    if (d.ok) setTimeout(()=>location.reload(), 500);
+  }
+  function fmtDate(s) { try { return new Date(s).toLocaleString(); } catch(e){ return s; } }
+  async function loadOrders() {
+    const st = document.getElementById('ordersStatus'); st.textContent = 'Loading...';
+    const tbody = document.querySelector('#orders tbody'); tbody.innerHTML = '';
+    try {
+      const r = await fetch('/api/orders'); const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'failed');
+      st.textContent = d.orders.length ? (d.orders.length + ' recent orders') : 'No orders found';
+      tbody.innerHTML = d.orders.map(o => '<tr><td>'+o.name+'<br><span class="muted">id '+o.id+'</span></td>'
+        + '<td>'+fmtDate(o.created_at)+'</td>'
+        + '<td>'+o.total_price+' '+o.currency+'</td>'
+        + '<td><span class="pill">'+(o.financial_status||'')+'</span></td>'
+        + '<td><button onclick="payLink('+o.id+')">Create pay link</button></td></tr>').join('');
+    } catch (e) { st.innerHTML = '<span class="err">'+e.message+'</span>'; }
+  }
+  async function payLink(id) {
+    const out = document.getElementById('linkOut'); out.innerHTML = '<div class="muted">Creating...</div>';
+    const r = await fetch('/api/pay-link', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ order_id: String(id) }) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { out.innerHTML = '<div class="link-out err">'+(d.error||'failed')+'</div>'; return; }
+    out.innerHTML = '<div class="link-out"><strong>Pay link for '+d.order.name+' ('+d.order.total_price+' '+d.order.currency+'):</strong>'
+      + '<br><a href="'+d.payment_url+'" target="_blank" rel="noopener">'+d.payment_url+'</a>'
+      + '<br><button class="secondary" onclick="navigator.clipboard.writeText(\''+d.payment_url+'\').then(()=>this.textContent=\'Copied\')">Copy link</button></div>';
+  }
+  loadOrders();
+  </script>
+  </body></html>`;
+}
+
+module.exports = app;

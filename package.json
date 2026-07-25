@@ -1,15 +1,14 @@
 {
   "name": "shopify-ucashpay",
   "version": "1.0.0",
-  "description": "U.CASH Pay Shopify App — crypto + card payments via pay.u.cash. Non-custodial.",
+  "description": "U.CASH Pay for Shopify: order pay-link app. Accept crypto + cards via pay.u.cash, non-custodial. Reuses pay.u.cash auto-capture.",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js"
   },
   "dependencies": {
-    "express": "^4.19.0",
-    "crypto": "^1.0.1"
+    "express": "^4.19.0"
   },
   "engines": {
     "node": ">=18"

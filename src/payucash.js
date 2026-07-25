@@ -1,5 +1,5 @@
 /**
- * PayUCashIntegration — JS/Node.js SDK (mirrors the PHP PayUCashIntegration).
+ * PayUCashIntegration: JS/Node.js SDK (mirrors the PHP PayUCashIntegration).
  * Zero-dependency (uses the built-in fetch in Node 18+). The shared core for JS-based plugins.
  */
 class PayUCashIntegration {

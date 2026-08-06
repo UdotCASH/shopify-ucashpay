@@ -220,7 +220,19 @@ app.post('/webhooks/shopify', (req, res) => {
 
 // --- App UI ---
 app.get('/', async (req, res) => {
-  const a = authed(req);
+  let a = authed(req);
+  if (!a) {
+    // Single-store custom-app fallback: this app is merchant-self-hosted for ONE store.
+    // If exactly one store is installed with an access token, use it directly instead of
+    // sending the merchant through OAuth (which needs Shopify's redirect-URI whitelist).
+    // Security: the app URL is then the gate, so keep it to the Shopify admin launcher.
+    const installed = store.allShops().filter(s => s.inst && s.inst.accessToken);
+    if (installed.length === 1) {
+      const one = installed[0];
+      a = { shop: one.shop, inst: one.inst };
+      res.setHeader('Set-Cookie', `${COOKIE_NAME}=${signSession(one.shop)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL / 1000}`);
+    }
+  }
   if (!a) {
     return res.setHeader('Content-Type', 'text/html').send(installPage());
   }

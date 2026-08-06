@@ -50,4 +50,9 @@ function deleteShop(shop) {
   }
 }
 
-module.exports = { DB_PATH, getShop, upsertShop, deleteShop };
+function allShops() {
+  const db = read();
+  return Object.entries(db.shops || {}).map(([shop, inst]) => ({ shop, inst }));
+}
+
+module.exports = { DB_PATH, getShop, upsertShop, deleteShop, allShops };

@@ -5,4 +5,4 @@
 type = "frontend"
 
 [commands]
-dev = "npm run start"
+dev = "npm run dev"

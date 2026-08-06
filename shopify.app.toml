@@ -1,23 +1,18 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
-client_id = "2e062be3ea18983d9e653c5e7a77a673"
-name = "U.CASH Pay"
+client_id = "fe4a5b29539953971577a0792b9e88a3"
 application_url = "https://shopify.u.cash"
 embedded = false
-
-[webhooks]
-api_version = "2024-10"
-
-  [[webhooks.subscriptions]]
-  uri = "/webhooks/shopify"
-  topics = [ "app/uninstalled" ]
-  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+name = "U.CASH Pay"
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "read_orders write_orders"
+scopes = "read_orders,write_orders"
 optional_scopes = [ ]
 use_legacy_install_flow = false
 
 [auth]
 redirect_urls = [ "https://shopify.u.cash/auth/callback" ]
+
+[webhooks]
+api_version = "2026-07"

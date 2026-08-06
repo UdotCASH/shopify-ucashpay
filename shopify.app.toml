@@ -1,36 +1,23 @@
-# U.CASH Pay for Shopify - order pay-link app (non-embedded custom app).
-# Linked to the "U.CASH Pay" Partner app (client_id) via `shopify app config link`.
-# Needs only read_orders. Works on any Shopify plan; no Payments Partner approval.
-# application_url / redirect_urls are filled by `shopify app dev` (tunnel) for
-# testing, or set to the production host before `shopify app config push`.
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "2e062be3ea18983d9e653c5e7a77a673"
 name = "U.CASH Pay"
 application_url = "https://shopify.u.cash"
 embedded = false
 
-[build]
-
-[access_scopes]
-scopes = "read_orders"
-optional_scopes = []
-use_legacy_install_flow = false
-
-[auth]
-redirect_urls = [
-  "https://shopify.u.cash/auth/callback"
-]
-
 [webhooks]
 api_version = "2024-10"
 
-# Purge the installation when a store uninstalls the app.
-[[webhooks.subscriptions]]
-topics = ["app/uninstalled"]
-uri = "https://shopify.u.cash/webhooks/shopify"
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/shopify"
+  topics = [ "app/uninstalled" ]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
 
-# Mandatory GDPR compliance topics. This app stores no customer PII (only order
-# refs + amounts), but it must acknowledge these.
-[[webhooks.subscriptions]]
-compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
-uri = "https://shopify.u.cash/webhooks/shopify"
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_orders write_orders"
+optional_scopes = [ ]
+use_legacy_install_flow = false
+
+[auth]
+redirect_urls = [ "https://shopify.u.cash/auth/callback" ]

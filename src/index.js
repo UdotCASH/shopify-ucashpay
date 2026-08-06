@@ -152,12 +152,35 @@ app.get('/api/orders', async (req, res) => {
 });
 
 // --- Save the merchant's pay.u.cash Cloud token ---
-app.post('/api/settings', (req, res) => {
+app.post('/api/settings', async (req, res) => {
   const a = authed(req);
   if (!a) return res.status(401).json({ error: 'not authenticated' });
   const cloudToken = String((req.body && req.body.cloudToken) || '').trim();
   store.upsertShop(a.shop, { cloudToken });
-  res.json({ ok: true, configured: Boolean(cloudToken) });
+  // Auto-configure pay.u.cash's Shopify capture: hand it this shop's domain + this install's
+  // write_orders OAuth token, so settled shopify_{id} checkouts are captured against the order
+  // (functions.php reads shopify-url + shopify-token). One merchant action wires up capture.
+  let captureConfigured = false;
+  if (cloudToken && a.inst.accessToken) {
+    try {
+      const pr = await fetch(`${PAY_UCASH_URL}/ajax.php`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          function: 'save-shopify-capture',
+          cloud: cloudToken,
+          shopify_url: `https://${a.shop}`,
+          shopify_token: a.inst.accessToken,
+        }).toString(),
+      });
+      const pd = await pr.json().catch(() => ({}));
+      captureConfigured = !!(pd && pd.response && pd.response.ok);
+      if (!captureConfigured) console.error('pay.u.cash capture config failed:', JSON.stringify(pd));
+    } catch (e) {
+      console.error('pay.u.cash capture config error:', e.message);
+    }
+  }
+  res.json({ ok: true, configured: Boolean(cloudToken), captureConfigured });
 });
 
 // --- Mint a pay.u.cash checkout tagged shopify_{order.id} ---
@@ -220,19 +243,7 @@ app.post('/webhooks/shopify', (req, res) => {
 
 // --- App UI ---
 app.get('/', async (req, res) => {
-  let a = authed(req);
-  if (!a) {
-    // Single-store custom-app fallback: this app is merchant-self-hosted for ONE store.
-    // If exactly one store is installed with an access token, use it directly instead of
-    // sending the merchant through OAuth (which needs Shopify's redirect-URI whitelist).
-    // Security: the app URL is then the gate, so keep it to the Shopify admin launcher.
-    const installed = store.allShops().filter(s => s.inst && s.inst.accessToken);
-    if (installed.length === 1) {
-      const one = installed[0];
-      a = { shop: one.shop, inst: one.inst };
-      res.setHeader('Set-Cookie', `${COOKIE_NAME}=${signSession(one.shop)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL / 1000}`);
-    }
-  }
+  const a = authed(req);
   if (!a) {
     return res.setHeader('Content-Type', 'text/html').send(installPage());
   }

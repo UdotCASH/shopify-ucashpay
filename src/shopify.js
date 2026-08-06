@@ -11,7 +11,7 @@
 const crypto = require('crypto');
 
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2024-10';
-const SCOPES = 'read_orders';
+const SCOPES = 'read_orders write_orders';
 
 function authorizeUrl(shop, apiKey, appUrl, state) {
   const redirect = encodeURIComponent(`${appUrl}/auth/callback`);

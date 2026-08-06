@@ -239,50 +239,65 @@ app.listen(PORT, () => {
 function head(title) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title}</title>
+  <link rel="icon" href="https://pay.u.cash/favicon.svg">
   <style>
-    * { box-sizing: border-box; }
-    body { font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; max-width: 880px; margin: 0 auto; padding: 28px 20px 60px; color: #1a1a1a; }
-    h1 { color: #a37a29; margin: 0 0 4px; font-size: 26px; }
-    h2 { color: #a37a29; margin: 28px 0 8px; font-size: 18px; }
-    .muted { color: #666; }
-    a { color: #a37a29; }
-    code { background: #f4f1ea; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
-    input, button { font: inherit; }
-    input[type=text], input[type=password] { padding: 8px 10px; width: 100%; border: 1px solid #ccc; border-radius: 6px; }
-    button { padding: 8px 16px; background: #a37a29; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
-    button.secondary { background: #efe7d6; color: #6a4f12; }
-    button:disabled { opacity: .5; cursor: default; }
-    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #eee; font-size: 14px; }
-    th { color: #888; font-weight: 600; font-size: 12px; text-transform: uppercase; }
-    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: #eee; }
-    .link-out { margin-top: 10px; padding: 12px; background: #f4f9f4; border: 1px solid #cfe3cf; border-radius: 8px; word-break: break-all; }
-    .err { color: #b00020; }
-    .ok { color: #2a7d2a; }
-    .note { background: #fff8e6; border: 1px solid #ecd9a8; border-radius: 8px; padding: 12px 14px; margin: 14px 0; font-size: 13px; }
-  </style></head><body>`;
+    *, *::before, *::after { box-sizing: border-box; }
+    :root { --gold:#a37a29; --gold-dark:#8a661f; --ink:#2a2a2a; --muted:#5c7171; --line:#e4e4e4; }
+    body { font: 15px/1.55 "Helvetica Neue", Helvetica, Arial, -apple-system, BlinkMacSystemFont, sans-serif; background:#f5fafa; color:var(--ink); margin:0; padding:30px 16px 64px; }
+    .wrap { max-width:760px; margin:0 auto; background:#fff; border:1px solid var(--line); padding:26px 32px 34px; }
+    .app-header { display:flex; align-items:center; gap:12px; padding-bottom:18px; margin-bottom:20px; border-bottom:1px solid var(--line); }
+    .app-header img { height:30px; width:auto; display:block; }
+    .brand-pay { font-size:18px; font-weight:700; color:var(--ink); letter-spacing:.2px; }
+    .brand-pay .muted { font-weight:400; color:var(--muted); }
+    h1 { color:var(--gold); margin:0 0 4px; font-size:22px; }
+    h2 { color:var(--gold); margin:24px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.6px; }
+    .muted { color:var(--muted); }
+    a { color:var(--gold); }
+    code { background:#f4f1ea; padding:2px 6px; font-size:13px; color:#6a4f12; }
+    input, button, select { font: inherit; }
+    input[type=text], input[type=password] { padding:9px 11px; width:100%; border:1px solid #b0b0b0; background:#fff; color:var(--ink); }
+    input:focus, select:focus { outline:none; border-color:var(--gold); box-shadow:0 0 0 2px rgba(163,122,41,.18); }
+    input:disabled { background:#f5f5f5; color:#888; }
+    button { padding:0 18px; height:38px; background:var(--gold); color:#fff; border:1px solid var(--gold); cursor:pointer; }
+    button:hover { background:var(--gold-dark); border-color:var(--gold-dark); }
+    button.secondary { background:transparent; color:var(--gold); border:1px solid #5c7171; }
+    button.secondary:hover { background:#fbf6ec; color:var(--gold-dark); border-color:var(--gold); }
+    button:disabled { opacity:.5; cursor:default; }
+    .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    table { width:100%; border-collapse:collapse; margin-top:8px; }
+    th, td { text-align:left; padding:10px; border-bottom:1px solid #eee; font-size:14px; vertical-align:top; }
+    th { color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.5px; }
+    .pill { display:inline-block; padding:3px 9px; font-size:11px; background:#eee; color:#555; text-transform:capitalize; }
+    .pill.ok { background:#e8f5e8; color:#2a7d2a; }
+    .pill.err { background:#fdeeee; color:#b00020; }
+    .link-out { margin-top:12px; padding:14px; background:#f4f9f4; border:1px solid #cfe3cf; word-break:break-all; }
+    .err { color:#b00020; }
+    .ok { color:#2a7d2a; }
+    .note { background:#fff8e6; border:1px solid #ecd9a8; border-left:3px solid var(--gold); padding:12px 14px; margin:12px 0; font-size:13px; }
+    .note ol { margin:8px 0 0; padding-left:20px; }
+    .note li { margin:4px 0; }
+    @media (max-width:560px){ .wrap{ padding:20px 16px; } .app-header img{ height:24px; } }
+  </style></head><body><div class="wrap">
+  <header class="app-header"><img src="https://pay.u.cash/custom/udotcash-logo-dark.svg" alt="U.CASH" height="30"><span class="brand-pay">Pay <span class="muted">for Shopify</span></span></header>`;
 }
 
 function installPage() {
   return head('U.CASH Pay for Shopify') + `
-  <h1>U.CASH Pay for Shopify</h1>
-  <p class="muted">Order pay-link app. Accept crypto + cards, settled direct to your wallet. Non-custodial.</p>
-  <h2>Install on your store</h2>
-  <p>Enter your Shopify store domain to start OAuth:</p>
+  <p class="muted">Accept crypto and cards on Shopify, settled direct to your wallet. Non-custodial.</p>
+  <h2>Connect your store</h2>
+  <p>Enter your Shopify store domain to install the app:</p>
   <form method="get" action="/auth" class="row">
     <input type="text" name="shop" placeholder="your-store.myshopify.com" style="max-width:340px" required>
     <button type="submit">Install</button>
   </form>
-  <div class="note">After install, add your pay.u.cash Cloud token in Settings, and in pay.u.cash admin set your Shopify store URL + access token so payments auto-capture against your orders.</div>
-  </body></html>`;
+  <div class="note">After install, add your pay.u.cash Store Cloud token in Settings, and in pay.u.cash admin set your Shopify store URL + access token so payments auto-capture against your orders.</div>
+  </div></body></html>`;
 }
 
 function appPage(shop, inst) {
   const configured = inst.cloudToken ? '<span class="pill ok">Cloud token set</span>' : '<span class="pill err">Cloud token missing</span>';
   return head('U.CASH Pay for Shopify') + `
-  <h1>U.CASH Pay for Shopify</h1>
-  <p class="muted">Store: <code>${shop}</code> &nbsp; ${configured}</p>
+  <p class="muted" style="margin-top:0">Store: <code>${shop}</code> &nbsp; ${configured}</p>
 
   <h2>Settings</h2>
   <p>Connect a pay.u.cash store so this app can mint pay-links for your orders.</p>
@@ -296,8 +311,10 @@ function appPage(shop, inst) {
     </ol>
   </div>
   <div class="row">
-    <input type="password" id="cloudToken" placeholder="pay.u.cash Store Cloud token (st_...)" style="max-width:460px" value="">
-    <button onclick="saveSettings()">Save Cloud token</button>
+    <input type="password" id="cloudToken" style="max-width:460px" value=""${inst.cloudToken ? ' disabled placeholder="Store Cloud token is set. Click Edit to change it."' : ' placeholder="pay.u.cash Store Cloud token (st_...)"'}>
+    <button id="settingsSave" onclick="saveSettings()"${inst.cloudToken ? ' style="display:none"' : ''}>Save Cloud token</button>
+    <button id="settingsEdit" class="secondary" onclick="editSettings()"${inst.cloudToken ? '' : ' style="display:none"'}>Edit</button>
+    <button id="settingsCancel" class="secondary" onclick="cancelEdit()" style="display:none">Cancel</button>
     <span id="settingsResult"></span>
   </div>
   <div class="note"><strong>Then enable capture:</strong> in pay.u.cash admin open <strong>E-Commerce Integrations &rarr; Shopify</strong> and set your <strong>Store URL</strong> + a Shopify <strong>Admin API access token</strong> with <code>write_orders</code> scope (create it in Shopify admin under <strong>Settings &rarr; Apps &rarr; Develop apps</strong>). When a buyer pays a link you create here, pay.u.cash records the capture against the matching Shopify order.</div>
@@ -316,6 +333,26 @@ function appPage(shop, inst) {
     document.getElementById('settingsResult').innerHTML = d.ok ? '<span class="ok">Saved</span>' : '<span class="err">' + (d.error||'failed') + '</span>';
     if (d.ok) setTimeout(()=>location.reload(), 500);
   }
+  function lockSettings() {
+    var inp = document.getElementById('cloudToken');
+    inp.disabled = true; inp.value = '';
+    inp.placeholder = 'Store Cloud token is set. Click Edit to change it.';
+    document.getElementById('settingsSave').style.display = 'none';
+    document.getElementById('settingsCancel').style.display = 'none';
+    document.getElementById('settingsEdit').style.display = '';
+    document.getElementById('settingsResult').innerHTML = '';
+  }
+  function editSettings() {
+    var inp = document.getElementById('cloudToken');
+    inp.disabled = false; inp.value = '';
+    inp.placeholder = 'New pay.u.cash Store Cloud token (st_...)';
+    inp.focus();
+    document.getElementById('settingsEdit').style.display = 'none';
+    document.getElementById('settingsSave').style.display = '';
+    document.getElementById('settingsCancel').style.display = '';
+    document.getElementById('settingsResult').innerHTML = '';
+  }
+  function cancelEdit() { lockSettings(); }
   function fmtDate(s) { try { return new Date(s).toLocaleString(); } catch(e){ return s; } }
   function copyLink(btn) {
     navigator.clipboard.writeText(btn.getAttribute('data-copy'))
@@ -347,7 +384,7 @@ function appPage(shop, inst) {
   }
   loadOrders();
   </script>
-  </body></html>`;
+  </div></body></html>`;
 }
 
 module.exports = app;

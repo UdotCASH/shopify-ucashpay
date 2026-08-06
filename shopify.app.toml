@@ -6,11 +6,10 @@
 
 client_id = "2e062be3ea18983d9e653c5e7a77a673"
 name = "U.CASH Pay"
-application_url = "https://example.com"
+application_url = "https://shopify.u.cash"
 embedded = false
 
 [build]
-include_config_on_deploy = true
 
 [access_scopes]
 scopes = "read_orders"
@@ -19,7 +18,7 @@ use_legacy_install_flow = false
 
 [auth]
 redirect_urls = [
-  "https://example.com/auth/callback"
+  "https://shopify.u.cash/auth/callback"
 ]
 
 [webhooks]
@@ -28,10 +27,10 @@ api_version = "2024-10"
 # Purge the installation when a store uninstalls the app.
 [[webhooks.subscriptions]]
 topics = ["app/uninstalled"]
-uri = "https://example.com/webhooks/shopify"
+uri = "https://shopify.u.cash/webhooks/shopify"
 
 # Mandatory GDPR compliance topics. This app stores no customer PII (only order
 # refs + amounts), but it must acknowledge these.
 [[webhooks.subscriptions]]
 compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
-uri = "https://example.com/webhooks/shopify"
+uri = "https://shopify.u.cash/webhooks/shopify"

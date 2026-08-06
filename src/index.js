@@ -285,13 +285,22 @@ function appPage(shop, inst) {
   <p class="muted">Store: <code>${shop}</code> &nbsp; ${configured}</p>
 
   <h2>Settings</h2>
-  <p>Paste your pay.u.cash store Cloud token. The Webhook secret is not needed here (pay.u.cash handles capture server-side).</p>
+  <p>Connect a pay.u.cash store so this app can mint pay-links for your orders.</p>
+  <div class="note">
+    <strong>How to get your Store Cloud token:</strong>
+    <ol>
+      <li>At <a href="https://pay.u.cash" target="_blank" rel="noopener">pay.u.cash</a>, open <strong>Account &rarr; Stores</strong> and click <strong>+ Add Store</strong> (name it after your Shopify store).</li>
+      <li>In that store's row, copy the <strong>Store Cloud token</strong> (it begins <code>st_</code>).</li>
+      <li>Paste it below. <strong>Use the store-level token, not your account-wide token</strong> &mdash; the account token is too broad and will not work here. (No webhook secret needed; pay.u.cash handles capture server-side.)</li>
+      <li>Set your <strong>receive addresses</strong> at <strong>Settings &rarr; Addresses</strong> (a per-coin wallet, or an ENS / Unstoppable Domains / FIO name) so crypto settles to your wallet.</li>
+    </ol>
+  </div>
   <div class="row">
-    <input type="password" id="cloudToken" placeholder="pay.u.cash Cloud token" style="max-width:460px" value="">
+    <input type="password" id="cloudToken" placeholder="pay.u.cash Store Cloud token (st_...)" style="max-width:460px" value="">
     <button onclick="saveSettings()">Save Cloud token</button>
     <span id="settingsResult"></span>
   </div>
-  <div class="note">Then in pay.u.cash admin open <strong>E-Commerce Integrations &rarr; Shopify</strong> and set your <strong>Store URL</strong> and a Shopify <strong>access token</strong> (Admin API, <code>write_orders</code> scope). When a buyer pays a link you create here, pay.u.cash records the capture against the matching Shopify order.</div>
+  <div class="note"><strong>Then enable capture:</strong> in pay.u.cash admin open <strong>E-Commerce Integrations &rarr; Shopify</strong> and set your <strong>Store URL</strong> + a Shopify <strong>Admin API access token</strong> with <code>write_orders</code> scope (create it in Shopify admin under <strong>Settings &rarr; Apps &rarr; Develop apps</strong>). When a buyer pays a link you create here, pay.u.cash records the capture against the matching Shopify order.</div>
 
   <h2>Orders</h2>
   <p class="muted">Click <em>Create pay link</em> to mint a pay.u.cash checkout tagged to that order. Send the link to your buyer.</p>
@@ -308,6 +317,11 @@ function appPage(shop, inst) {
     if (d.ok) setTimeout(()=>location.reload(), 500);
   }
   function fmtDate(s) { try { return new Date(s).toLocaleString(); } catch(e){ return s; } }
+  function copyLink(btn) {
+    navigator.clipboard.writeText(btn.getAttribute('data-copy'))
+      .then(() => { btn.textContent = 'Copied'; })
+      .catch(() => { btn.textContent = 'Copy failed'; });
+  }
   async function loadOrders() {
     const st = document.getElementById('ordersStatus'); st.textContent = 'Loading...';
     const tbody = document.querySelector('#orders tbody'); tbody.innerHTML = '';
@@ -329,7 +343,7 @@ function appPage(shop, inst) {
     if (!r.ok || !d.ok) { out.innerHTML = '<div class="link-out err">'+(d.error||'failed')+'</div>'; return; }
     out.innerHTML = '<div class="link-out"><strong>Pay link for '+d.order.name+' ('+d.order.total_price+' '+d.order.currency+'):</strong>'
       + '<br><a href="'+d.payment_url+'" target="_blank" rel="noopener">'+d.payment_url+'</a>'
-      + '<br><button class="secondary" onclick="navigator.clipboard.writeText(\''+d.payment_url+'\').then(()=>this.textContent=\'Copied\')">Copy link</button></div>';
+      + '<br><button class="secondary" data-copy="'+d.payment_url+'" onclick="copyLink(this)">Copy link</button></div>';
   }
   loadOrders();
   </script>

@@ -61,30 +61,76 @@ function verifyWebhook(rawBody, hmacHeader, apiSecret) {
   }
 }
 
-async function listOrders(shop, accessToken) {
-  const res = await fetch(`https://${shop}/admin/api/${API_VERSION}/orders.json?status=any&limit=50`, {
-    headers: { 'X-Shopify-Access-Token': accessToken },
+// Run an Admin GraphQL query. GraphQL lets us select ONLY non-customer order
+// fields, so the app never needs Shopify's "Protected Customer Data Access"
+// approval (the REST orders endpoint always returns customer fields and is 403'd
+// without it). Only order-level fields are requested here: id, name, number,
+// status, totals.
+async function gql(shop, accessToken, query, variables) {
+  const res = await fetch(`https://${shop}/admin/api/${API_VERSION}/graphql.json`, {
+    method: 'POST',
+    headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables: variables || {} }),
   });
-  if (!res.ok) throw new Error('list orders failed: HTTP ' + res.status);
-  const data = await res.json();
-  return (data.orders || []).map(o => ({
-    id: o.id,
-    name: o.name,
-    order_number: o.order_number,
-    total_price: o.total_price,
-    currency: o.currency,
-    financial_status: o.financial_status,
-    created_at: o.created_at,
-  }));
+  if (!res.ok) {
+    let detail = '';
+    try { detail = ' ' + (await res.text()).slice(0, 200); } catch (e) {}
+    throw new Error('Shopify GraphQL HTTP ' + res.status + detail);
+  }
+  const body = await res.json();
+  if (body.errors && body.errors.length) {
+    throw new Error('Shopify GraphQL: ' + body.errors.map(e => e.message).join('; '));
+  }
+  return body.data;
+}
+
+function moneyFrom(moneyBag) {
+  const m = (moneyBag && moneyBag.shopMoney) || {};
+  return { total_price: m.amount || '0.00', currency: m.currencyCode || '' };
+}
+
+async function listOrders(shop, accessToken) {
+  const data = await gql(shop, accessToken, `query {
+    orders(first: 50, reverse: true, sortKey: CREATED_AT, query: "status:any") {
+      edges { node {
+        legacyResourceId name number createdAt displayFinancialStatus
+        totalPriceSet { shopMoney { amount currencyCode } }
+      } }
+    }
+  }`);
+  return (data && data.orders ? data.orders.edges : []).map(e => {
+    const o = e.node;
+    const m = moneyFrom(o.totalPriceSet);
+    return {
+      id: o.legacyResourceId,
+      name: o.name,
+      order_number: o.number,
+      total_price: m.total_price,
+      currency: m.currency,
+      financial_status: o.displayFinancialStatus ? o.displayFinancialStatus.toLowerCase() : '',
+      created_at: o.createdAt,
+    };
+  });
 }
 
 async function getOrder(shop, accessToken, orderId) {
-  const res = await fetch(`https://${shop}/admin/api/${API_VERSION}/orders/${orderId}.json`, {
-    headers: { 'X-Shopify-Access-Token': accessToken },
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
-  return data.order || null;
+  const gid = `gid://shopify/Order/${orderId}`;
+  const data = await gql(shop, accessToken, `query($id: ID!) {
+    order(id: $id) {
+      legacyResourceId name number
+      totalPriceSet { shopMoney { amount currencyCode } }
+    }
+  }`, { id: gid });
+  const o = data && data.order;
+  if (!o) return null;
+  const m = moneyFrom(o.totalPriceSet);
+  return {
+    id: o.legacyResourceId,
+    name: o.name,
+    order_number: o.number,
+    total_price: m.total_price,
+    currency: m.currency,
+  };
 }
 
 module.exports = {

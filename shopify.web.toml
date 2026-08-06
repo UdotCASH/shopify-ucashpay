@@ -1,0 +1,8 @@
+# Shopify CLI web project: the U.CASH Pay order pay-link backend (Node/Express).
+# The CLI runs `dev` to start the server; it injects SHOPIFY_API_KEY/SECRET and
+# the public tunnel URL. The app honors process.env.PORT (falls back to 3000).
+
+type = "frontend"
+
+[commands]
+dev = "npm run start"

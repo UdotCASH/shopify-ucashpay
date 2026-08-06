@@ -1,27 +1,26 @@
-# U.CASH Pay for Shopify app config (non-embedded custom app).
-#
-# Create your app at https://partners.shopify.com (or in Shopify admin for a
-# custom app), then fill in client_id and replace YOUR_APP_SERVER_URL below.
-#
-# This is an order pay-link app, NOT a native Payment App. It needs only
-# read_orders. It works on any Shopify plan and needs no Payments Partner
-# approval. See README.md and docs/PAYMENT-APP-FUTURE.md for the why.
+# U.CASH Pay for Shopify - order pay-link app (non-embedded custom app).
+# Linked to the "U.CASH Pay" Partner app (client_id) via `shopify app config link`.
+# Needs only read_orders. Works on any Shopify plan; no Payments Partner approval.
+# application_url / redirect_urls are filled by `shopify app dev` (tunnel) for
+# testing, or set to the production host before `shopify app config push`.
 
-client_id = "YOUR_SHOPIFY_API_KEY"
+client_id = "2e062be3ea18983d9e653c5e7a77a673"
 name = "U.CASH Pay"
-application_url = "https://YOUR_APP_SERVER_URL"
+application_url = "https://example.com"
 embedded = false
 
 [build]
 include_config_on_deploy = true
 
+[access_scopes]
+scopes = "read_orders"
+optional_scopes = []
+use_legacy_install_flow = false
+
 [auth]
 redirect_urls = [
-  "https://YOUR_APP_SERVER_URL/auth/callback"
+  "https://example.com/auth/callback"
 ]
-
-[scopes]
-scopes = "read_orders"
 
 [webhooks]
 api_version = "2024-10"
@@ -29,10 +28,10 @@ api_version = "2024-10"
 # Purge the installation when a store uninstalls the app.
 [[webhooks.subscriptions]]
 topics = ["app/uninstalled"]
-uri = "https://YOUR_APP_SERVER_URL/webhooks/shopify"
+uri = "https://example.com/webhooks/shopify"
 
 # Mandatory GDPR compliance topics. This app stores no customer PII (only order
-# refs and amounts), but it must acknowledge these.
+# refs + amounts), but it must acknowledge these.
 [[webhooks.subscriptions]]
 compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
-uri = "https://YOUR_APP_SERVER_URL/webhooks/shopify"
+uri = "https://example.com/webhooks/shopify"

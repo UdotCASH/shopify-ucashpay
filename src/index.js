@@ -103,6 +103,61 @@ function authed(req) {
   return { shop: sess.shop, inst };
 }
 
+// Push this shop's capture config (shop URL + access token) to pay.u.cash so its existing
+// auto-capture records settled shopify_{id} checkouts against Shopify orders. Called on
+// Connect and on each token refresh (the access token is short-lived, so pay.u.cash must be
+// kept current).
+async function pushCaptureConfig(shop, cloudToken, accessToken) {
+  const pr = await fetch(`${PAY_UCASH_URL}/ajax.php`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      function: 'save-shopify-capture',
+      cloud: cloudToken,
+      shopify_url: `https://${shop}`,
+      shopify_token: accessToken,
+    }).toString(),
+  });
+  const pd = await pr.json().catch(() => ({}));
+  return !!(pd && pd.response && pd.response.ok);
+}
+
+// Return a non-expired access token for the shop, refreshing (and re-pushing to pay.u.cash)
+// if within 5 minutes of expiry. On-demand safety net alongside the periodic refreshAll().
+async function getValidAccessToken(shop) {
+  const inst = store.getShop(shop);
+  if (!inst || !inst.accessToken) return null;
+  if (inst.refreshToken && (!inst.expiresAt || inst.expiresAt - Date.now() < 5 * 60 * 1000)) {
+    try {
+      const r = await shopify.refreshAccessToken(shop, inst.refreshToken, SHOPIFY_API_KEY, SHOPIFY_API_SECRET);
+      const expiresAt = Date.now() + (r.expiresIn || 3600) * 1000;
+      store.upsertShop(shop, { accessToken: r.accessToken, refreshToken: r.refreshToken, expiresAt, scope: r.scope });
+      if (inst.cloudToken) pushCaptureConfig(shop, inst.cloudToken, r.accessToken).catch(() => {});
+      return r.accessToken;
+    } catch (e) {
+      console.error('token refresh failed for', shop + ':', e.message);
+    }
+  }
+  return inst.accessToken;
+}
+
+// Periodic refresh: keep every shop's short-lived access token (and pay.u.cash's capture copy)
+// fresh well before the 60-min expiry. Runs every 50 minutes.
+async function refreshAll() {
+  for (const s of store.allShops()) {
+    if (!s.inst || !s.inst.refreshToken) continue;
+    try {
+      const r = await shopify.refreshAccessToken(s.shop, s.inst.refreshToken, SHOPIFY_API_KEY, SHOPIFY_API_SECRET);
+      const expiresAt = Date.now() + (r.expiresIn || 3600) * 1000;
+      store.upsertShop(s.shop, { accessToken: r.accessToken, refreshToken: r.refreshToken, expiresAt, scope: r.scope });
+      if (s.inst.cloudToken) pushCaptureConfig(s.shop, s.inst.cloudToken, r.accessToken).catch(() => {});
+    } catch (e) {
+      console.error('refreshAll failed for', s.shop + ':', e.message);
+    }
+  }
+}
+setInterval(refreshAll, 50 * 60 * 1000);
+
 // --- Health ---
 app.get('/health', (req, res) => res.json({ ok: true }));
 
@@ -129,8 +184,9 @@ app.get('/auth/callback', async (req, res) => {
   if (!consumeState(shop, state)) return res.status(400).send('Invalid or expired state. Please retry install.');
 
   try {
-    const { accessToken, scope } = await shopify.exchangeCodeForToken(shop, code, SHOPIFY_API_KEY, SHOPIFY_API_SECRET);
-    store.upsertShop(shop, { accessToken, scope });
+    const { accessToken, refreshToken, expiresIn, scope } = await shopify.exchangeCodeForToken(shop, code, SHOPIFY_API_KEY, SHOPIFY_API_SECRET);
+    const expiresAt = Date.now() + (expiresIn || 3600) * 1000;
+    store.upsertShop(shop, { accessToken, refreshToken, expiresAt, scope });
     res.setHeader('Set-Cookie', `${COOKIE_NAME}=${signSession(shop)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL / 1000}`);
     return res.redirect(APP_URL + '/');
   } catch (e) {
@@ -144,7 +200,7 @@ app.get('/api/orders', async (req, res) => {
   const a = authed(req);
   if (!a) return res.status(401).json({ error: 'not authenticated' });
   try {
-    const orders = await shopify.listOrders(a.shop, a.inst.accessToken);
+    const orders = await shopify.listOrders(a.shop, await getValidAccessToken(a.shop));
     res.json({ orders });
   } catch (e) {
     res.status(502).json({ error: e.message });
@@ -162,23 +218,8 @@ app.post('/api/settings', async (req, res) => {
   // (functions.php reads shopify-url + shopify-token). One merchant action wires up capture.
   let captureConfigured = false;
   if (cloudToken && a.inst.accessToken) {
-    try {
-      const pr = await fetch(`${PAY_UCASH_URL}/ajax.php`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          function: 'save-shopify-capture',
-          cloud: cloudToken,
-          shopify_url: `https://${a.shop}`,
-          shopify_token: a.inst.accessToken,
-        }).toString(),
-      });
-      const pd = await pr.json().catch(() => ({}));
-      captureConfigured = !!(pd && pd.response && pd.response.ok);
-      if (!captureConfigured) console.error('pay.u.cash capture config failed:', JSON.stringify(pd));
-    } catch (e) {
-      console.error('pay.u.cash capture config error:', e.message);
-    }
+    try { captureConfigured = await pushCaptureConfig(a.shop, cloudToken, a.inst.accessToken); }
+    catch (e) { console.error('pay.u.cash capture config error:', e.message); }
   }
   res.json({ ok: true, configured: Boolean(cloudToken), captureConfigured });
 });
@@ -194,7 +235,7 @@ app.post('/api/pay-link', async (req, res) => {
 
   let order;
   try {
-    order = await shopify.getOrder(a.shop, a.inst.accessToken, orderId);
+    order = await shopify.getOrder(a.shop, await getValidAccessToken(a.shop), orderId);
   } catch (e) {
     return res.status(502).json({ error: 'Could not load the order from Shopify: ' + e.message });
   }

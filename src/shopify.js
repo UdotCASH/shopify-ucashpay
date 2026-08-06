@@ -21,14 +21,27 @@ function authorizeUrl(shop, apiKey, appUrl, state) {
 }
 
 async function exchangeCodeForToken(shop, code, apiKey, apiSecret) {
+  // expiring=1 -> Shopify returns a short-lived (60m) access token + a 90-day refresh token
+  // (rotated on each refresh). Non-expiring offline tokens are rejected by the Admin API (2025).
   const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify({ client_id: apiKey, client_secret: apiSecret, code }),
+    body: JSON.stringify({ client_id: apiKey, client_secret: apiSecret, code, expiring: 1 }),
   });
   if (!res.ok) throw new Error('token exchange failed: HTTP ' + res.status);
   const data = await res.json();
-  return { accessToken: data.access_token, scope: data.scope };
+  return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in, scope: data.scope };
+}
+
+async function refreshAccessToken(shop, refreshToken, apiKey, apiSecret) {
+  const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ client_id: apiKey, client_secret: apiSecret, grant_type: 'refresh_token', refresh_token: refreshToken }),
+  });
+  if (!res.ok) throw new Error('token refresh failed: HTTP ' + res.status);
+  const data = await res.json();
+  return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in, scope: data.scope };
 }
 
 // Verify the Shopify HMAC over a raw query string (hmac param removed, sorted).
@@ -138,6 +151,7 @@ module.exports = {
   SCOPES,
   authorizeUrl,
   exchangeCodeForToken,
+  refreshAccessToken,
   verifyHmac,
   verifyWebhook,
   listOrders,

@@ -17,7 +17,7 @@ function authorizeUrl(shop, apiKey, appUrl, state) {
   const redirect = encodeURIComponent(`${appUrl}/auth/callback`);
   const scope = encodeURIComponent(SCOPES);
   const s = encodeURIComponent(state);
-  return `https://${shop}/admin/oauth/authorize?client_id=${apiKey}&scope=${scope}&redirect_uri=${redirect}&state=${s}&grant_options[]=per-user`;
+  return `https://${shop}/admin/oauth/authorize?client_id=${apiKey}&scope=${scope}&redirect_uri=${redirect}&state=${s}`;
 }
 
 async function exchangeCodeForToken(shop, code, apiKey, apiSecret) {

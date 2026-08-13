@@ -1,5 +1,5 @@
 {
-  "name": "shopify-ucashpay",
+  "name": "shopify-ucash",
   "version": "1.0.0",
   "description": "U.CASH Pay for Shopify: order pay-link app. Accept crypto + cards via pay.u.cash, non-custodial. Reuses pay.u.cash auto-capture.",
   "main": "src/index.js",
@@ -16,6 +16,6 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/UdotCASH/shopify-ucashpay"
+    "url": "https://github.com/UdotCASH/shopify-ucash"
   }
 }

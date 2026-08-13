@@ -86,8 +86,8 @@ control.
 ### 1. Deploy the app server
 
 ```bash
-git clone https://github.com/UdotCASH/shopify-ucashpay.git
-cd shopify-ucashpay
+git clone https://github.com/UdotCASH/shopify-ucash.git
+cd shopify-ucash
 npm install
 ```
 

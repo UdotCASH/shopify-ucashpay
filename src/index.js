@@ -32,7 +32,7 @@ const SHOPIFY_API_SECRET = process.env.SHOPIFY_API_SECRET || '';
 const PAY_UCASH_URL = process.env.PAY_UCASH_URL || 'https://pay.u.cash';
 const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
 const COOKIE_SECRET = process.env.COOKIE_SECRET || SHOPIFY_API_SECRET;
-const COOKIE_NAME = 'ucashpay_shop';
+const COOKIE_NAME = 'ucash_shop';
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 7; // 7 days
 
 if (!SHOPIFY_API_KEY || !SHOPIFY_API_SECRET) {

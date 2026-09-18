@@ -1,5 +1,5 @@
 /**
- * U.CASH Pay for Shopify: order pay-link app server.
+ * U.CASH for Shopify: order pay-link app server.
  *
  * This is a NON-EMBEDDED Shopify custom app. It does one job: let a merchant
  * pick a Shopify order and mint a pay.u.cash checkout tagged shopify_{order.id}.
@@ -292,7 +292,7 @@ app.get('/', async (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`U.CASH Pay for Shopify running on port ${PORT}`);
+  console.log(`U.CASH for Shopify running on port ${PORT}`);
   console.log(`  App URL: ${APP_URL}`);
   console.log(`  Install: ${APP_URL}/auth?shop=your-store.myshopify.com`);
   console.log(`  Webhook: ${APP_URL}/webhooks/shopify  (set in Shopify admin / Partner dashboard)`);
@@ -346,7 +346,7 @@ function head(title) {
 }
 
 function installPage() {
-  return head('U.CASH Pay for Shopify') + `
+  return head('U.CASH for Shopify') + `
   <p class="muted">Accept crypto and cards on Shopify, settled direct to your wallet. Non-custodial.</p>
   <h2>Connect your store</h2>
   <p>Enter your Shopify store domain to install the app:</p>
@@ -360,7 +360,7 @@ function installPage() {
 
 function appPage(shop, inst) {
   const configured = inst.cloudToken ? '<span class="pill ok">Cloud token set</span>' : '<span class="pill err">Cloud token missing</span>';
-  return head('U.CASH Pay for Shopify') + `
+  return head('U.CASH for Shopify') + `
   <p class="muted" style="margin-top:0">Store: <code>${shop}</code> &nbsp; ${configured}</p>
 
   <h2>Settings</h2>
